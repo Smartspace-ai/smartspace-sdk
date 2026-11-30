@@ -72,6 +72,119 @@ def test_split_statements(backend, query, expected):
     assert split_statements(query, backend) == expected
 
 
+@pytest.mark.parametrize(
+    "backend, query, expected",
+    [
+        (
+            "mssql",
+            "IF 1 = 1 BEGIN INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); END",
+            ["IF 1 = 1 BEGIN INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); END"],
+        ),
+        (
+            "mssql",
+            "BEGIN INSERT INTO t VALUES (1); IF 1 = 1 BEGIN INSERT INTO t "
+            "VALUES (2); END END; INSERT INTO t VALUES (3);",
+            [
+                "BEGIN INSERT INTO t VALUES (1); IF 1 = 1 BEGIN INSERT INTO t "
+                "VALUES (2); END END",
+                "INSERT INTO t VALUES (3)",
+            ],
+        ),
+        (
+            "mssql",
+            "BEGIN DECLARE @i INT = 0; WHILE @i < 3 BEGIN INSERT INTO t "
+            "VALUES (@i); SET @i = @i + 1; END END",
+            [
+                "BEGIN DECLARE @i INT = 0; WHILE @i < 3 BEGIN INSERT INTO t "
+                "VALUES (@i); SET @i = @i + 1; END END"
+            ],
+        ),
+        (
+            "mssql",
+            "BEGIN TRY INSERT INTO t VALUES ('x'); END TRY "
+            "BEGIN CATCH INSERT INTO t VALUES (-1); END CATCH",
+            [
+                "BEGIN TRY INSERT INTO t VALUES ('x'); END TRY "
+                "BEGIN CATCH INSERT INTO t VALUES (-1); END CATCH"
+            ],
+        ),
+        # CASE ... END is not a statement block.
+        (
+            "mssql",
+            "INSERT INTO t SELECT CASE WHEN 1 = 1 THEN 7 ELSE 8 END; "
+            "INSERT INTO t VALUES (9);",
+            [
+                "INSERT INTO t SELECT CASE WHEN 1 = 1 THEN 7 ELSE 8 END",
+                "INSERT INTO t VALUES (9)",
+            ],
+        ),
+        (
+            "postgresql",
+            "DO $$ BEGIN INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); END $$;",
+            ["DO $$ BEGIN INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); END $$"],
+        ),
+        (
+            "mysql",
+            "CREATE PROCEDURE p() BEGIN IF 1 = 1 THEN INSERT INTO t VALUES (5); "
+            "END IF; INSERT INTO t VALUES (6); END; CALL p(); DROP PROCEDURE p;",
+            [
+                "CREATE PROCEDURE p() BEGIN IF 1 = 1 THEN INSERT INTO t VALUES (5); "
+                "END IF; INSERT INTO t VALUES (6); END",
+                "CALL p()",
+                "DROP PROCEDURE p",
+            ],
+        ),
+        # A transaction wrapper is removed: the block's own transaction does the same.
+        (
+            "mssql",
+            "BEGIN TRANSACTION; INSERT INTO t VALUES (4); COMMIT;",
+            ["INSERT INTO t VALUES (4)"],
+        ),
+        (
+            "mysql",
+            "BEGIN; INSERT INTO t VALUES (4); COMMIT;",
+            ["INSERT INTO t VALUES (4)"],
+        ),
+        (
+            "postgresql",
+            "BEGIN; INSERT INTO t VALUES (5); END;",
+            ["INSERT INTO t VALUES (5)"],
+        ),
+        (
+            "mysql",
+            "START TRANSACTION; INSERT INTO t VALUES (1); INSERT INTO t "
+            "VALUES (2); COMMIT",
+            ["INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"],
+        ),
+    ],
+)
+def test_split_statements_keeps_blocks_and_removes_a_transaction_wrapper(
+    backend, query, expected
+):
+    assert split_statements(query, backend) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "INSERT INTO t VALUES (1); COMMIT; INSERT INTO t VALUES (2);",
+        "BEGIN TRANSACTION; INSERT INTO t VALUES (1); ROLLBACK;",
+        "INSERT INTO t VALUES (1); SAVEPOINT a; INSERT INTO t VALUES (2);",
+        "BEGIN TRANSACTION; INSERT INTO t VALUES (1);",
+        "BEGIN TRANSACTION; INSERT INTO t VALUES (1); COMMIT; "
+        "INSERT INTO t VALUES (2);",
+    ],
+)
+def test_split_statements_rejects_other_transaction_statements(query):
+    with pytest.raises(BlockError, match="transaction statement"):
+        split_statements(query, "mssql")
+
+
+def test_split_statements_rejects_a_begin_without_an_end():
+    with pytest.raises(BlockError, match="match every BEGIN"):
+        split_statements("IF 1 = 1 BEGIN INSERT INTO t VALUES (1);", "mssql")
+
+
 @pytest.mark.parametrize("backend", ["mssql", "MSSQL", "Mssql"])
 def test_split_statements_ignores_backend_name_case(backend):
     # `[a;b]` is a bracketed identifier in T-SQL only, so the generic dialect would split it.

@@ -595,6 +595,23 @@ class BlockRunData(BaseModel):
     dynamic_input_pins: list[BlockPinRef] | None
 
 
+class Wait(BaseModel):
+    """A block waiting on a value from outside its run (see Block.wait_for).
+
+    The engine publishes `value` as the flow output `name` and keeps
+    `callback` waiting: a later run input named `name`, on the channels the
+    output went out on, is delivered to it. Whoever sends that input answers
+    the wait."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str
+    value: Any
+    callback: BlockPinRef
+    # a new input to the flow (a new message) ends the wait unanswered
+    expires_on_new_input: bool = False
+
+
 class BlockRunMessage(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -603,6 +620,7 @@ class BlockRunMessage(BaseModel):
     inputs: list[InputValue] = []
     redirects: list[PinRedirect] = []
     states: list[StateValue] = []
+    waits: list[Wait] = []
 
 
 ChannelT = TypeVar("ChannelT")

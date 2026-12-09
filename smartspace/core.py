@@ -59,6 +59,7 @@ from smartspace.models import (
     StateInterface,
     StateValue,
     ThreadMessage,
+    Wait,
 )
 from smartspace.utils.utils import _get_type_adapter, _issubclass
 
@@ -1664,6 +1665,26 @@ class Block(metaclass=MetaBlock):
     def get_messages(self):
         return copy.copy(self._messages)
 
+    def wait_for(
+        self, name: str, value: Any, expires_on_new_input: bool = False
+    ) -> "WaitCall[Any]":
+        """Publish `value` as the flow output `name` and wait for an answer.
+
+        Await it with `.then(callback)`, as a tool call is: whatever later
+        sends a run input named `name` on the wait's channels (a person
+        through the chat, another flow, a job) answers it, and the answer is
+        delivered to the callback. `name` must start with `_`, the names
+        reserved for the engine's own outputs, so it can never be a flow's
+        own input. With `expires_on_new_input`, a new input to the flow (a
+        new message) ends the wait unanswered.
+        """
+        if not name.startswith("_"):
+            raise ValueError(
+                f"wait_for name '{name}' must start with '_': those names are "
+                "reserved for the engine's outputs"
+            )
+        return WaitCall(name, value, expires_on_new_input)
+
     @classmethod
     def interface(cls):
         return cls._get_interface().model_copy(deep=True)
@@ -2113,6 +2134,45 @@ class ToolCall(Generic[R]):
                 inputs=self.inputs,
                 redirects=self.redirects,
                 states=[],
+            )
+        )
+
+        yield
+
+
+class WaitCall(ToolCall[R]):
+    """A Block.wait_for: a ToolCall with no outputs whose one `.then` is sent
+    to the engine as a Wait instead of a redirect."""
+
+    def __init__(self, name: str, value: Any, expires_on_new_input: bool):
+        super().__init__(port_name=name, outputs=[])
+        self.name = name
+        self.value = value
+        self.expires_on_new_input = expires_on_new_input
+
+    def __await__(self):
+        if len(self.redirects) != 1:
+            raise ValueError(
+                f"wait_for('{self.name}') needs exactly one .then(callback): "
+                "the callback is what receives the answer"
+            )
+
+        messages = block_messages.get()
+
+        messages.put_nowait(
+            BlockRunMessage(
+                outputs=[],
+                inputs=self.inputs,
+                redirects=[],
+                states=[],
+                waits=[
+                    Wait(
+                        name=self.name,
+                        value=self.value,
+                        callback=self.redirects[0].target,
+                        expires_on_new_input=self.expires_on_new_input,
+                    )
+                ],
             )
         )
 

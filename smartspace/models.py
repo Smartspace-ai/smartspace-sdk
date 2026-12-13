@@ -326,10 +326,8 @@ class StateInterface(BaseModel):
     metadata: dict[str, Any] = {}
     scope: list[BlockPinRef]
     default: Any
-    # Both defaulted: an interface stored before these fields existed has neither.
+    # Defaulted: an interface stored before this field existed has none.
     json_schema: Annotated[dict[str, Any], Field(alias="schema")] = {}
-    # As on a pin: generic name -> the port that defines its schema.
-    generics: dict[str, BlockPinRef] = {}
 
 
 class FunctionInterface(BaseModel):

@@ -2,9 +2,9 @@ from typing import Annotated, Callable, Generic, TypeVar
 
 from pydantic import BaseModel
 
-from smartspace.core import Block, GenericSchema, State, metadata, step
+from smartspace.core import Block, State, metadata, step
 from smartspace.enums import BlockCategory
-from smartspace.models import BlockInterface, BlockPinRef
+from smartspace.models import BlockInterface
 
 ItemT = TypeVar("ItemT")
 
@@ -44,25 +44,17 @@ def test_state_schema_is_the_declared_types_json_schema():
         "title",
         "words",
     }
-    assert state["count"].generics == {}
 
 
-def test_generic_state_refs_the_generic_by_name_and_points_at_its_port():
-    items = GenericStateBlock.interface().state["items"]
+def test_generic_state_schema_names_the_generic_and_adds_no_port():
+    interface = GenericStateBlock.interface()
 
-    assert items.json_schema == {
+    assert interface.state["items"].json_schema == {
         "$defs": {"ItemT": {}},
         "items": {"$ref": "#/$defs/ItemT"},
         "type": "array",
     }
-    assert items.generics == {"ItemT": BlockPinRef(port="ItemT", pin="")}
-
-
-def test_generic_used_only_by_state_still_gets_its_generic_port():
-    interface = GenericStateBlock.interface()
-
-    ref = interface.state["items"].generics["ItemT"]
-    assert interface.ports[ref.port].inputs[ref.pin].metadata["generic"] is True
+    assert "ItemT" not in interface.ports
 
 
 def test_state_schema_crosses_the_wire_as_schema():
@@ -72,7 +64,7 @@ def test_state_schema_crosses_the_wire_as_schema():
     assert "json_schema" not in dumped["state"]["count"]
 
 
-def test_state_without_schema_or_generics_still_parses():
+def test_state_without_schema_still_parses():
     interface = BlockInterface.model_validate(
         {
             "ports": {},
@@ -81,7 +73,6 @@ def test_state_without_schema_or_generics_still_parses():
     )
 
     assert interface.state["count"].json_schema == {}
-    assert interface.state["count"].generics == {}
 
 
 # No JSON schema exists for a callable.
@@ -94,30 +85,8 @@ class SchemalessStateBlock(Block):
         return x
 
 
-# The GenericSchema config renames the generic's port from "ItemT" to "schema".
-@metadata(description="test block with renamed generic", category=BlockCategory.MISC)
-class RenamedGenericStateBlock(Block, Generic[ItemT]):
-    schema: GenericSchema[ItemT]
-    items: Annotated[list[ItemT], State()] = []
-
-    @step(output_name="out")
-    async def run(self, x: str) -> str:
-        return x
-
-
 def test_state_with_no_json_schema_still_loads_with_an_empty_schema():
     transform = SchemalessStateBlock.interface().state["transform"]
 
     assert transform.json_schema == {}
-    assert transform.generics == {}
     assert transform.default is None
-
-
-def test_state_generic_follows_the_generic_port_when_it_is_renamed():
-    interface = RenamedGenericStateBlock.interface()
-
-    assert "ItemT" not in interface.ports
-    assert interface.state["items"].generics == {
-        "ItemT": BlockPinRef(port="schema", pin="")
-    }
-    assert interface.ports["schema"].inputs[""].metadata["generic"] is True

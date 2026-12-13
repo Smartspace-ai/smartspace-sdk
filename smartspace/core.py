@@ -521,7 +521,7 @@ def _get_state_from_metadata(
     field_type: type,
     field_name: str,
     block_type: "type[Block]",
-) -> tuple[StateInterface, dict[str, TypeAdapter]] | None:
+) -> StateInterface | None:
     state: State | None = None
     metadata: dict[str, Any] = {}
 
@@ -543,27 +543,20 @@ def _get_state_from_metadata(
     block_type._state_type_adapters[field_name] = _get_type_adapter(state_type)
     # A state needs no JSON schema to run, so one that has none still loads.
     schema: dict[str, Any] = {}
-    _generics: dict[str, TypeAdapter] = {}
     try:
-        _, schema, _generics = _get_json_schema_with_generics(state_type)
+        schema = _get_json_schema_with_generics(state_type).schema
     except PydanticUserError:
         pass
 
-    return (
-        StateInterface(
-            metadata=metadata,
-            scope=[
-                BlockPinRef(port=state.step_id, pin=p)
-                for p in state.input_ids or []
-                if state.step_id
-            ],
-            default=default,
-            json_schema=schema,
-            generics={
-                name: BlockPinRef(port=name, pin="") for name in _generics.keys()
-            },
-        ),
-        _generics,
+    return StateInterface(
+        metadata=metadata,
+        scope=[
+            BlockPinRef(port=state.step_id, pin=p)
+            for p in state.input_ids or []
+            if state.step_id
+        ],
+        default=default,
+        json_schema=schema,
     )
 
 
@@ -1170,8 +1163,7 @@ def _get_ports_and_state(block_type: "type[Block]") -> PortsAndState:
                 block_type=block_type,
             )
             if s:
-                state[port_name], _generics = s
-                generics.update(_generics)
+                state[port_name] = s
 
     for generic_name, generic_schema in generics.items():
         type_adapter = TypeAdapter(dict[str, Any])
@@ -1550,12 +1542,6 @@ class MetaBlock(type):
                                         pin.generics[g] = BlockPinRef(
                                             port=port_name, pin=""
                                         )
-
-                        for s in state.values():
-                            if generic_name in s.generics:
-                                s.generics[generic_name] = BlockPinRef(
-                                    port=port_name, pin=""
-                                )
 
             cls._class_interface = BlockInterface(
                 scopes=cls._scopes,

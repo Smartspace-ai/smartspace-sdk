@@ -515,7 +515,7 @@ def _get_state_from_metadata(
     field_type: type,
     field_name: str,
     block_type: "type[Block]",
-) -> StateInterface | None:
+) -> tuple[StateInterface, dict[str, TypeAdapter]] | None:
     state: State | None = None
     metadata: dict[str, Any] = {}
 
@@ -535,15 +535,23 @@ def _get_state_from_metadata(
 
     state_type = get_args(field_type)[0]
     block_type._state_type_adapters[field_name] = _get_type_adapter(state_type)
+    _, schema, _generics = _get_json_schema_with_generics(state_type)
 
-    return StateInterface(
-        metadata=metadata,
-        scope=[
-            BlockPinRef(port=state.step_id, pin=p)
-            for p in state.input_ids or []
-            if state.step_id
-        ],
-        default=default,
+    return (
+        StateInterface(
+            metadata=metadata,
+            scope=[
+                BlockPinRef(port=state.step_id, pin=p)
+                for p in state.input_ids or []
+                if state.step_id
+            ],
+            default=default,
+            json_schema=schema,
+            generics={
+                name: BlockPinRef(port=name, pin="") for name in _generics.keys()
+            },
+        ),
+        _generics,
     )
 
 
@@ -1150,7 +1158,8 @@ def _get_ports_and_state(block_type: "type[Block]") -> PortsAndState:
                 block_type=block_type,
             )
             if s:
-                state[port_name] = s
+                state[port_name], _generics = s
+                generics.update(_generics)
 
     for generic_name, generic_schema in generics.items():
         type_adapter = TypeAdapter(dict[str, Any])

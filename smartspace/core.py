@@ -26,7 +26,13 @@ from typing import (
 
 import semantic_version
 from more_itertools import first
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    PydanticUserError,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic._internal._generics import get_args, get_origin
 
 from smartspace.enums import (
@@ -535,7 +541,13 @@ def _get_state_from_metadata(
 
     state_type = get_args(field_type)[0]
     block_type._state_type_adapters[field_name] = _get_type_adapter(state_type)
-    _, schema, _generics = _get_json_schema_with_generics(state_type)
+    # A state needs no JSON schema to run, so one that has none still loads.
+    schema: dict[str, Any] = {}
+    _generics: dict[str, TypeAdapter] = {}
+    try:
+        _, schema, _generics = _get_json_schema_with_generics(state_type)
+    except PydanticUserError:
+        pass
 
     return (
         StateInterface(
@@ -1538,6 +1550,12 @@ class MetaBlock(type):
                                         pin.generics[g] = BlockPinRef(
                                             port=port_name, pin=""
                                         )
+
+                        for s in state.values():
+                            if generic_name in s.generics:
+                                s.generics[generic_name] = BlockPinRef(
+                                    port=port_name, pin=""
+                                )
 
             cls._class_interface = BlockInterface(
                 scopes=cls._scopes,

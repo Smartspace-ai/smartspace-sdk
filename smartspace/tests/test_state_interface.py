@@ -1,8 +1,8 @@
-from typing import Annotated, Generic, TypeVar
+from typing import Annotated, Callable, Generic, TypeVar
 
 from pydantic import BaseModel
 
-from smartspace.core import Block, State, metadata, step
+from smartspace.core import Block, GenericSchema, State, metadata, step
 from smartspace.enums import BlockCategory
 from smartspace.models import BlockInterface, BlockPinRef
 
@@ -82,3 +82,42 @@ def test_state_without_schema_or_generics_still_parses():
 
     assert interface.state["count"].json_schema == {}
     assert interface.state["count"].generics == {}
+
+
+# No JSON schema exists for a callable.
+@metadata(description="test block with schemaless state", category=BlockCategory.MISC)
+class SchemalessStateBlock(Block):
+    transform: Annotated[Callable[[int], int] | None, State()] = None
+
+    @step(output_name="out")
+    async def run(self, x: str) -> str:
+        return x
+
+
+# The GenericSchema config renames the generic's port from "ItemT" to "schema".
+@metadata(description="test block with renamed generic", category=BlockCategory.MISC)
+class RenamedGenericStateBlock(Block, Generic[ItemT]):
+    schema: GenericSchema[ItemT]
+    items: Annotated[list[ItemT], State()] = []
+
+    @step(output_name="out")
+    async def run(self, x: str) -> str:
+        return x
+
+
+def test_state_with_no_json_schema_still_loads_with_an_empty_schema():
+    transform = SchemalessStateBlock.interface().state["transform"]
+
+    assert transform.json_schema == {}
+    assert transform.generics == {}
+    assert transform.default is None
+
+
+def test_state_generic_follows_the_generic_port_when_it_is_renamed():
+    interface = RenamedGenericStateBlock.interface()
+
+    assert "ItemT" not in interface.ports
+    assert interface.state["items"].generics == {
+        "ItemT": BlockPinRef(port="schema", pin="")
+    }
+    assert interface.ports["schema"].inputs[""].metadata["generic"] is True

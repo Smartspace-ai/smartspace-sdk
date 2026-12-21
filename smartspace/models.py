@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from typing import Annotated, Any, Generic, TypeVar, Union
+from typing import Annotated, Any, Generic, Literal, TypeVar, Union
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_serializer
@@ -344,11 +344,35 @@ class BlockInterface(BaseModel):
     state: dict[str, StateInterface]
 
 
+class UserInfo(BaseModel):
+    """Who a flow run is for: the authenticated caller that started it.
+
+    Only `id` and `type` are always known. The rest is None for a service
+    principal that has no such detail, or when the directory lookup failed.
+    `is_admin` is cached upstream and can be stale: use it for wording and
+    routing, never to decide what the caller is allowed to do.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    name: str | None = None
+    email_address: Annotated[str | None, Field(alias="emailAddress")] = None
+    mobile_phone: Annotated[str | None, Field(alias="mobilePhone")] = None
+    is_admin: Annotated[bool | None, Field(alias="isAdmin")] = None
+    # "user", "service", "system" or "unknown". A str, so a principal type
+    # added upstream does not fail the run.
+    type: str
+
+
 class FlowContext(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     workspace: "SmartSpaceWorkspace | None"
     message_history: "list[ThreadMessage] | None"
+    # None when nobody started the run (a schedule, a dataset flow). Left out
+    # of repr and str: hosts log the context, and this is personal detail.
+    user: Annotated[UserInfo | None, Field(repr=False)] = None
 
 
 class BlockErrorModel(BaseModel):
@@ -523,6 +547,11 @@ class FlowConstant(BaseModel):
     # (user input, upstream block outputs) is never marked, so it can never be
     # made to resolve a secret by containing a reference-shaped string.
     secret: bool = False
+
+    # Names a run-context value the host sends in place of `value` at run
+    # start. Like `secret`, the marker lives on the flow definition, so runtime
+    # data can never ask for the caller.
+    context: Literal["user"] | None = None
 
 
 class FlowInput(BaseModel):

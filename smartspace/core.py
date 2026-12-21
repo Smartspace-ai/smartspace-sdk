@@ -58,6 +58,7 @@ from smartspace.models import (
     OutputValue,
     StreamingOutputMessage,
     PinRedirect,
+    UserInfo,
     PinType,
     PortInterface,
     PortType,
@@ -1619,6 +1620,10 @@ def _set_input_pin_value_on_port(
 class Block(metaclass=MetaBlock):
     error: Annotated[Output[BlockErrorModel], Metadata(hidden=True)]
 
+    # Who the run is for. None when nobody started it, or when the host
+    # loaded the block without a context.
+    user: UserInfo | None = None
+
     def __init__(self):
         self._interface = self.interface()
 
@@ -1781,7 +1786,8 @@ class Block(metaclass=MetaBlock):
                 }
                 setattr(self, port_name, port_dict)
 
-    def _set_context(self, context: FlowContext): ...
+    def _set_context(self, context: FlowContext):
+        self.user = context.user
 
     def _set_state(self, state: list[StateValue]):
         for s in state:
@@ -2075,6 +2081,8 @@ class WorkSpaceBlock(Block):
     _scopes = [BlockScope.WORKSPACE]
 
     def _set_context(self, context: FlowContext):
+        super()._set_context(context)
+
         assert context.workspace is not None, "Workspace is None in a WorkSpaceBlock"
         assert context.message_history is not None, (
             "Workspace is None in a WorkSpaceBlock"
